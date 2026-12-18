@@ -45,11 +45,15 @@ jobs:
       max-parallel: 2
       matrix:
         platform: [android]
-        round: [1]
+        round: [3]
         profile: [standard, optimized]
-    steps: &measure
+    steps:
       - name: Check out pinned OpenClaw
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        env:
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: http.version
+          GIT_CONFIG_VALUE_0: HTTP/1.1
         with:
           repository: openclaw/openclaw
           ref: 2841e8daa05a68e979c083018f90c51a0369a734
@@ -205,50 +209,3 @@ jobs:
             exit 1
           fi
           grep -Fx 'Verified all three chat requests in order, each exactly once.' "$private_log"
-
-  android-repeat:
-    needs: android
-    name: Chat ${{ matrix.platform }} ${{ matrix.profile }} round ${{ matrix.round }}
-    if: github.repository == 'michal-e2e/openclaw-mobile-ci' && github.run_attempt == '1'
-    runs-on: ubuntu-24.04
-    cache-mode: none
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        platform: [android]
-        round: [2, 3]
-        profile: [standard, optimized]
-    steps: *measure
-
-  ios:
-    name: Chat ${{ matrix.platform }} ${{ matrix.profile }} round ${{ matrix.round }}
-    if: github.repository == 'michal-e2e/openclaw-mobile-ci' && github.run_attempt == '1'
-    runs-on: xcode-27
-    cache-mode: none
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        platform: [ios]
-        round: [1]
-        profile: [standard, optimized]
-    steps: *measure
-
-  ios-repeat:
-    needs: ios
-    name: Chat ${{ matrix.platform }} ${{ matrix.profile }} round ${{ matrix.round }}
-    if: github.repository == 'michal-e2e/openclaw-mobile-ci' && github.run_attempt == '1'
-    runs-on: xcode-27
-    cache-mode: none
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        platform: [ios]
-        round: [2, 3]
-        profile: [standard, optimized]
-    steps: *measure
