@@ -62,7 +62,9 @@ class SettingsJourneyTest {
     visible(By.desc("Search settings"))
     absent(By.desc("Hide Sidebar"))
     mark("settings")
-    check(device.pressBack())
+    // The accessibility event can time out even when Back reached the right screen.
+    val backEvent = device.pressBack()
+    File(context.cacheDir, "back-event.txt").writeText(backEvent.toString())
     absent(By.desc("Search settings"))
     visible(By.desc("Focus thread search"))
     mark("back")

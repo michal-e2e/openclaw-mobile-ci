@@ -226,8 +226,14 @@ class Android:
                   TEST + "#settingsReturnsToThreads",
                   ANDROID + ".test/androidx.test.runner.AndroidJUnitRunner"], folder, log, arm)
         proof = call(*self.adb, "shell", "run-as", ANDROID, "cat", "cache/settings-proof.txt")
-        arm["rows"] = android_rows(log.read_text(errors="replace"), proof)
+        output = log.read_text(errors="replace")
+        arm["rows"] = android_rows(output, proof)
         arm["receiptSHA"] = hashlib.sha256(proof.encode()).hexdigest()
+        arm["instrumentationStatus"] = re.findall(r"INSTRUMENTATION_STATUS_CODE: (-?\d+)", output)
+        arm["nativeFailureLines"] = re.findall(r"SettingsJourneyTest\.kt:(\d+)\)", output)
+        event = call(*self.adb, "shell", "run-as", ANDROID, "cat", "cache/back-event.txt")
+        check(event in ("true", "false"), "missing Back event observation")
+        arm["backEvent"] = event == "true"
 
     def close(self):
         if self.process:
@@ -235,7 +241,10 @@ class Android:
                 call(*self.adb, "emu", "kill")
                 self.process.wait(timeout=60)
             call(*self.adb, "wait-for-disconnect", timeout=30)
-            check(self.device not in call("adb", "devices"), "emulator still listed")
+            deadline = time.monotonic() + 30
+            while self.device in call("adb", "devices"):
+                check(time.monotonic() < deadline, "emulator still listed")
+                time.sleep(1)
 
 
 def e2e(platform, runner, suite, folder, arm):

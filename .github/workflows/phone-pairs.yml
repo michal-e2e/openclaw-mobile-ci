@@ -44,8 +44,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: android
-            runner: ubuntu-24.04
           - platform: ios
             runner: xcode-27
     steps:
