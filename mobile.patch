@@ -1,0 +1,65 @@
+diff --git a/.github/workflows/android-release-e2e.yml b/.github/workflows/android-release-e2e.yml
+index 612ffb4c0..9e62e3814 100644
+--- a/.github/workflows/android-release-e2e.yml
++++ b/.github/workflows/android-release-e2e.yml
+@@ -124,11 +124,9 @@ jobs:
+         if: inputs.client_sha != ''
+         run: test "$(git -C .openclaw/tmp/stable-client rev-parse HEAD)" = "$CLIENT_SHA"
+ 
+-      - name: Build qualification harness and prepare stable client dependencies
++      - name: Install frozen stable client dependencies
+         if: inputs.client_sha != ''
+-        run: |
+-          pnpm build:runtime
+-          pnpm --dir .openclaw/tmp/stable-client install --frozen-lockfile
++        run: pnpm --dir .openclaw/tmp/stable-client install --frozen-lockfile
+ 
+       - name: Prepare stable Gateway selection
+         if: inputs.client_sha == ''
+diff --git a/.github/workflows/ios-release-e2e.yml b/.github/workflows/ios-release-e2e.yml
+index 605521869..36ee7bbde 100644
+--- a/.github/workflows/ios-release-e2e.yml
++++ b/.github/workflows/ios-release-e2e.yml
+@@ -180,11 +180,9 @@ jobs:
+         if: inputs.client_sha != ''
+         run: test "$(git -C .openclaw/tmp/stable-client rev-parse HEAD)" = "$CLIENT_SHA"
+ 
+-      - name: Build qualification harness and prepare stable client dependencies
++      - name: Install frozen stable client dependencies
+         if: inputs.client_sha != ''
+-        run: |
+-          pnpm build:runtime
+-          pnpm --dir .openclaw/tmp/stable-client install --frozen-lockfile
++        run: pnpm --dir .openclaw/tmp/stable-client install --frozen-lockfile
+ 
+       - name: Prepare stable Gateway selection
+         if: inputs.client_sha == '' && inputs.capability_fidelity != true
+diff --git a/test/scripts/stable-release-source-workflow.test.ts b/test/scripts/stable-release-source-workflow.test.ts
+index 08114d40b..f225ca3c9 100644
+--- a/test/scripts/stable-release-source-workflow.test.ts
++++ b/test/scripts/stable-release-source-workflow.test.ts
+@@ -53,11 +53,12 @@ describe("stable client compatibility release wiring", () => {
+         (step: { name?: string }) => step.name === "Verify checked-out stable client",
+       );
+       expect(identity).toBeGreaterThan(dependencies);
+-      expect(identity).toBeLessThan(
+-        steps.findIndex((step: { name?: string }) =>
+-          step.name?.endsWith("and prepare stable client dependencies"),
+-        ),
++      const install = steps.findIndex(
++        (step: { run?: string }) =>
++          step.run?.trim() === "pnpm --dir .openclaw/tmp/stable-client install --frozen-lockfile",
+       );
++      expect(install).toBeGreaterThan(identity);
++      expect(steps[install].if).toBe("inputs.client_sha != ''");
+       expect(dependencies).toBeLessThan(
+         steps.findIndex(
+           (step: { name?: string }) => step.name === "Checkout independent candidate Gateway",
+@@ -109,6 +110,7 @@ describe("stable client compatibility release wiring", () => {
+           : step.name?.startsWith("Qualify "),
+       ).run;
+       expect(JSON.stringify(steps)).not.toContain("pnpm --dir .openclaw/tmp/candidate-gateway");
++      expect(JSON.stringify(steps)).not.toContain("build:runtime");
+       expect(nativeRun).toContain("--client-root");
+       expect(nativeRun).toContain("--client-sha");
+       expect(nativeRun).toContain("--client-release-tag");
