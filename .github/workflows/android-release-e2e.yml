@@ -137,11 +137,9 @@ jobs:
         if: inputs.client_sha != ''
         run: test "$(git -C .openclaw/tmp/stable-client rev-parse HEAD)" = "$CLIENT_SHA"
 
-      - name: Build qualification harness and prepare stable client dependencies
+      - name: Install frozen stable client dependencies
         if: inputs.client_sha != ''
-        run: |
-          pnpm build:runtime
-          pnpm --dir .openclaw/tmp/stable-client install --frozen-lockfile
+        run: pnpm --dir .openclaw/tmp/stable-client install --frozen-lockfile
 
       - name: Record preparation outputs
         id: observed
