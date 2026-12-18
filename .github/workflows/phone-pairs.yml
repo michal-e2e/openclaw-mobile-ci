@@ -1,0 +1,182 @@
+# Adapted from OpenClaw's mobile workflows at 5191848887031a202be7f6d7ceb342c795c37044.
+# MIT License
+#
+# Copyright (c) 2026 OpenClaw Foundation
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+name: Compare native and e2e phone checks
+on:
+  push:
+    branches: [phone-pairs-7ea46ebc]
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+  COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+  TURBO_TELEMETRY_DISABLED: "1"
+
+jobs:
+  compare:
+    name: Five phone pairs (${{ matrix.platform }})
+    if: github.repository == 'michal-e2e/openclaw-mobile-ci' && github.run_attempt == '1'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 85
+    cache-mode: none
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: android
+            runner: ubuntu-24.04
+          - platform: ios
+            runner: xcode-27
+    steps:
+      - name: Check out the fixed OpenClaw source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: openclaw/openclaw
+          ref: 5191848887031a202be7f6d7ceb342c795c37044
+          persist-credentials: false
+
+      - name: Check out this comparison
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: .openclaw/tmp/comparison
+          persist-credentials: false
+
+      - name: Verify inputs before installing
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 5191848887031a202be7f6d7ceb342c795c37044
+          test "$(git -C .openclaw/tmp/comparison rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 --version
+          df -h .
+
+      - name: Install OpenClaw dependencies
+        uses: ./.github/actions/setup-node-env
+        with:
+          node-version: "24.24.0"
+          install-bun: "false"
+          cache-mode: "off"
+
+      - name: Check out the e2e framework
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: e2e-inc/e2e
+          ref: 977939846aa553d725b1cb807ba4f90573f0e82e
+          path: .openclaw/tmp/e2e
+          persist-credentials: false
+
+      - name: Build the e2e CLI and mobile engine
+        working-directory: .openclaw/tmp/e2e
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = 977939846aa553d725b1cb807ba4f90573f0e82e
+          test "$(pnpm --version)" = 12.3.4
+          pnpm --filter e2e-monorepo --filter "e2e..." --filter "@e2e-dev/mobile..." install --frozen-lockfile
+          pnpm exec turbo run build --filter=e2e --filter=@e2e-dev/mobile
+          node packages/e2e/dist/cli/bin.js --version
+
+      - name: Stage and type-check the phone tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$GITHUB_WORKSPACE/.openclaw/tmp/e2e"
+          suite="$RUNNER_TEMP/phone-checks"
+          test ! -e "$suite"
+          cp -R .openclaw/tmp/comparison/phone/suite "$suite"
+          mkdir -p "$suite/node_modules/@e2e-dev"
+          ln -s "$root/packages/e2e" "$suite/node_modules/e2e"
+          ln -s "$root/packages/mobile" "$suite/node_modules/@e2e-dev/mobile"
+          ln -s "$root/packages/core" "$suite/node_modules/@e2e-dev/core"
+          ln -s "$root/node_modules/@types" "$suite/node_modules/@types"
+          "$root/node_modules/.bin/tsc" --pretty false -p "$suite"
+
+      - name: Set up Android
+        if: matrix.platform == 'android'
+        id: android-toolchain
+        uses: ./.github/actions/setup-android-toolchain
+        with:
+          cache-mode: "off"
+          install-screenshot-emulators: "true"
+
+      - name: Build the Android app and native comparison test
+        if: matrix.platform == 'android'
+        shell: bash
+        env:
+          OPENCLAW_GRADLE_JAVA_HOME: ${{ steps.android-toolchain.outputs.gradle-java-home }}
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          target=apps/android/app/src/androidTest/java/ai/openclaw/app/ui/SettingsJourneyTest.kt
+          test ! -e "$target"
+          cp .openclaw/tmp/comparison/phone/SettingsJourneyTest.kt "$target"
+          node --import ./scripts/tsx.mjs scripts/run-android-gradle.mts \
+            :app:assemblePlayDebug :app:assemblePlayDebugAndroidTest --no-daemon --max-workers=2
+
+      - name: Build the iOS app and its native UI tests
+        if: matrix.platform == 'ios'
+        shell: bash
+        env:
+          OPENCLAW_IOS_APP_BUNDLE_ID: ai.openclawfoundation.app
+        run: |
+          set -euo pipefail
+          source scripts/lib/swift-toolchain.sh
+          select_xcode_toolchain
+          tools="$RUNNER_TEMP/phone-tools/bin"
+          ./scripts/install-xcodegen.sh "$tools"
+          ./scripts/install-swift-tools.sh "$tools"
+          export PATH="$tools:$HOME/.cargo/bin:$PATH"
+          channel="$(awk -F '"' '/^channel =/ { print $2; exit }' apps/shared/OpenClawWatchRTC/rust-toolchain.toml)"
+          test -n "$channel"
+          rustup toolchain install "$channel" --profile minimal --component rust-src
+          pnpm ios:gen
+          xcodebuild -project apps/ios/OpenClaw.xcodeproj -scheme OpenClawUITests -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/phone-build" \
+            ARCHS=arm64 COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual PROVISIONING_PROFILE= PROVISIONING_PROFILE_SPECIFIER= \
+            -parallel-testing-enabled NO \
+            -only-testing:OpenClawUITests/OpenClawSnapshotUITests/testChatComposerReturnInsertsNewlineWithoutSending \
+            -only-testing:OpenClawUITests/OpenClawSnapshotUITests/testSessionsNavigateToSettingsThroughSidebar \
+            build-for-testing
+
+      - name: Run five alternating pairs on one clean phone
+        shell: bash
+        timeout-minutes: 45
+        env:
+          PHONE_PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export AGENT_DEVICE_STATE_DIR="$RUNNER_TEMP/phone-state"
+          mkdir "$AGENT_DEVICE_STATE_DIR"
+          python3 -B .openclaw/tmp/comparison/phone/compare.py
+
+      - name: Save the timing and verification record
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: phone-${{ matrix.platform }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/phone-timings.json
+          if-no-files-found: warn
+          retention-days: 7
