@@ -1,0 +1,254 @@
+# Based on https://github.com/openclaw/openclaw/tree/2841e8daa05a68e979c083018f90c51a0369a734
+# MIT License
+#
+# Copyright (c) 2026 OpenClaw Foundation
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+name: Mobile chat setup comparison
+on:
+  push:
+    branches: [chat-setup-9d61]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  android:
+    name: Chat ${{ matrix.platform }} ${{ matrix.profile }} round ${{ matrix.round }}
+    if: github.repository == 'michal-e2e/openclaw-mobile-ci' && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    cache-mode: none
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        platform: [android]
+        round: [1]
+        profile: [standard, optimized]
+    steps: &measure
+      - name: Check out pinned OpenClaw
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: openclaw/openclaw
+          ref: 2841e8daa05a68e979c083018f90c51a0369a734
+          persist-credentials: false
+
+      - name: Check out the timing fixture
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: .openclaw/tmp/timing
+          persist-credentials: false
+
+      - name: Verify revisions and stage the shared test
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 2841e8daa05a68e979c083018f90c51a0369a734
+          test "$(git -C .openclaw/tmp/timing rev-parse HEAD)" = "$GITHUB_SHA"
+          test ! -e test/mobile-gateway
+          cp -R .openclaw/tmp/timing/chat test/mobile-gateway
+          shasum -a 256 test/mobile-gateway/*
+          echo "Image $ImageOS $ImageVersion"
+          df -h .
+
+      - name: Install OpenClaw dependencies
+        uses: ./.github/actions/setup-node-env
+        with:
+          install-bun: "false"
+          cache-mode: "off"
+
+      - name: Set up Android
+        if: matrix.platform == 'android'
+        id: android-toolchain
+        uses: ./.github/actions/setup-android-toolchain
+        with:
+          cache-mode: "off"
+          install-screenshot-emulators: "true"
+
+      - name: Build the debug app and local Gateway
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          PROFILE: ${{ matrix.profile }}
+          GRADLE_JDK: ${{ steps.android-toolchain.outputs.gradle-java-home }}
+        run: |
+          set -euo pipefail
+          if [[ "$PROFILE" == standard ]]; then
+            pnpm build:runtime
+            npm --prefix test/mobile-gateway install --ignore-scripts --no-audit --no-fund --package-lock=false
+          else
+            test "$PROFILE" = optimized
+            node scripts/prepare-native-protocol.mjs
+            (
+              npm --prefix test/mobile-gateway install --ignore-scripts --no-audit --no-fund --package-lock=false
+              OPENCLAW_BUNDLED_PLUGIN_BUILD_IDS=openai pnpm build qaRuntime
+            ) &
+            gateway=$!
+            trap 'wait' EXIT
+          fi
+          if [[ "$PLATFORM" == android ]]; then
+            JAVA_HOME="$GRADLE_JDK" node --import ./scripts/tsx.mjs scripts/run-android-gradle.mts --proof \
+              :app:assemblePlayDebug --no-daemon --max-workers=2
+          else
+            export OPENCLAW_IOS_APP_BUNDLE_ID=ai.openclawfoundation.app
+            source scripts/lib/swift-toolchain.sh
+            select_xcode_toolchain
+            tools="$RUNNER_TEMP/mobile-tools/bin"
+            ./scripts/install-xcodegen.sh "$tools"
+            ./scripts/install-swift-tools.sh "$tools"
+            export PATH="$tools:$HOME/.cargo/bin:$PATH"
+            channel="$(awk -F '"' '/^channel =/ { print $2; exit }' apps/shared/OpenClawWatchRTC/rust-toolchain.toml)"
+            test -n "$channel"
+            rustup toolchain install "$channel" --profile minimal --component rust-src
+            pnpm ios:gen
+          fi
+          if [[ "$PROFILE" == optimized ]]; then wait "$gateway"; fi
+          if [[ "$PLATFORM" == ios ]]; then
+            xcodebuild -project apps/ios/OpenClaw.xcodeproj -scheme OpenClaw -configuration Debug \
+              -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/mobile-build" \
+              ARCHS="$(uname -m)" COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=YES \
+              CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual PROVISIONING_PROFILE= PROVISIONING_PROFILE_SPECIFIER= build
+          fi
+
+      - name: Verify the same protocol, packages and driver
+        run: |
+          set -euo pipefail
+          shasum -a 256 apps/shared/OpenClawKit/.build/protocol/GatewayModels.swift \
+            apps/android/app/build/generated/openclaw-protocol/ai/openclaw/app/gateway/GatewayProtocol.kt \
+            apps/android/app/build/generated/openclaw-protocol/ai/openclaw/app/protocol/OpenClawProtocolConstants.kt
+          cd test/mobile-gateway
+          node --input-type=commonjs <<'NODE'
+          const assert = require("node:assert/strict");
+          const { createHash } = require("node:crypto");
+          const { readFileSync } = require("node:fs");
+          const pins = { e2e: "0.26.1", "@e2e-dev/mobile": "0.13.1", "@e2e-dev/core": "0.26.1", "agent-device": "0.21.45" };
+          for (const [name, expected] of Object.entries(pins)) {
+            const { version } = JSON.parse(readFileSync("node_modules/" + name + "/package.json"));
+            assert.equal(version, expected);
+            console.log(name, version);
+          }
+          const packages = JSON.parse(readFileSync("node_modules/.package-lock.json")).packages;
+          const tree = Object.keys(packages).sort().map(id => [id, packages[id].version, packages[id].integrity]);
+          console.log("Dependency tree", createHash("sha256").update(JSON.stringify(tree)).digest("hex"));
+          NODE
+
+      - name: Pair with the Gateway and resume chat after restart
+        timeout-minutes: 20
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ "$PLATFORM" == ios ]]; then
+            app="$RUNNER_TEMP/mobile-build/Build/Products/Debug-iphonesimulator/OpenClaw.app"
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")" = ai.openclawfoundation.app.debug
+            device="$(xcrun simctl create MobileGateway com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro)"
+            trap 'xcrun simctl delete "$device"' EXIT
+            xcrun simctl bootstatus "$device" -b
+          else
+            apks=("$GITHUB_WORKSPACE"/apps/android/app/build/outputs/apk/play/debug/*.apk)
+            test "${#apks[@]}" -eq 1
+            app="${apks[0]}"
+            test -f "$app"
+            device=emulator-5580
+            avdmanager create avd --name mobile-gateway --device pixel_6 \
+              --package 'system-images;android-36;google_apis;x86_64' <<<no
+            emulator -avd mobile-gateway -port "${device#emulator-}" -no-window -no-audio \
+              -no-boot-anim -no-snapshot -gpu swiftshader -cores 2 -memory 2048 -qemu -append \
+              vmw_vsock_virtio_transport_common.virtio_transport_max_vsock_pkt_buf_size=16384 \
+              >"$RUNNER_TEMP/emulator.log" 2>&1 &
+            pid=$!
+            stop_emulator() {
+              if kill -0 "$pid" 2>/dev/null; then
+                kill "$pid"
+                timeout 60 tail --pid="$pid" -f /dev/null || exit 1
+              fi
+            }
+            trap stop_emulator EXIT
+            phone=(adb -s "$device")
+            deadline=$((SECONDS + 300))
+            until timeout 10 "${phone[@]}" wait-for-device &&
+              timeout 10 "${phone[@]}" shell getprop sys.boot_completed | tr -d '\r' | grep -Fxq 1; do
+              if ! kill -0 "$pid" || (( SECONDS >= deadline )); then
+                echo "::error::Android emulator exited or did not boot within five minutes"
+                exit 1
+              fi
+              sleep 1
+            done
+            "${phone[@]}" emu avd name | tr -d '\r' | grep -Fx mobile-gateway
+          fi
+          private_log="$RUNNER_TEMP/chat.log"
+          if ! node --import ./scripts/tsx.mjs test/mobile-gateway/run.mjs "$PLATFORM" "$device" "$app" >"$private_log" 2>&1; then
+            echo "::error::The chat test failed. Only error codes and source locations follow."
+            grep -Eo '(gateway[.]e2e[.]mts|run[.]mjs):[0-9]+|ASSERTION_FAILED|ENGINE_FAILURE|[[:upper:]_]+_TIMEOUT|ERR_[[:upper:]_]+|CONFIG_ERROR|LOCATOR_NOT_FOUND' "$private_log" | sort -u || :
+            exit 1
+          fi
+          grep -Fx 'Verified all three chat requests in order, each exactly once.' "$private_log"
+
+  android-repeat:
+    needs: android
+    name: Chat ${{ matrix.platform }} ${{ matrix.profile }} round ${{ matrix.round }}
+    if: github.repository == 'michal-e2e/openclaw-mobile-ci' && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    cache-mode: none
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        platform: [android]
+        round: [2, 3]
+        profile: [standard, optimized]
+    steps: *measure
+
+  ios:
+    name: Chat ${{ matrix.platform }} ${{ matrix.profile }} round ${{ matrix.round }}
+    if: github.repository == 'michal-e2e/openclaw-mobile-ci' && github.run_attempt == '1'
+    runs-on: xcode-27
+    cache-mode: none
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        platform: [ios]
+        round: [1]
+        profile: [standard, optimized]
+    steps: *measure
+
+  ios-repeat:
+    needs: ios
+    name: Chat ${{ matrix.platform }} ${{ matrix.profile }} round ${{ matrix.round }}
+    if: github.repository == 'michal-e2e/openclaw-mobile-ci' && github.run_attempt == '1'
+    runs-on: xcode-27
+    cache-mode: none
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        platform: [ios]
+        round: [2, 3]
+        profile: [standard, optimized]
+    steps: *measure
