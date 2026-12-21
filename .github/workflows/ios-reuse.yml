@@ -13,18 +13,18 @@ defaults:
 
 jobs:
   measure:
-    name: iOS ${{ matrix.arm }} round 1
-    if: github.repository == 'michal-e2e/openclaw-mobile-ci' && github.run_attempt == '1' && github.event.before == 'ee26d07b27c98915d4b9822517e92616f1555109'
+    name: iOS ${{ matrix.arm }} round 2
+    if: github.repository == 'michal-e2e/openclaw-mobile-ci' && github.run_attempt == '1' && github.event.before == 'a9cf3c001e3494841eff21ee2556186a6154bbd6'
     runs-on: xcode-27
     cache-mode: none
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        arm: [fresh, reuse]
+        arm: [reuse, fresh]
     env:
       ARM: ${{ matrix.arm }}
-      ROUND: "1"
+      ROUND: "2"
       TARGET_SHA: "0be8f44883f411dc076abaebf1c9677dd462cb88"
       OPENCLAW_IOS_APP_BUNDLE_ID: ai.openclawfoundation.app
       TIMING: .openclaw/tmp/timing/timing/measure.py
