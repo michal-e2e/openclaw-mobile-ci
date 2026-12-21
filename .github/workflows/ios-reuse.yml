@@ -1,0 +1,112 @@
+name: iOS product transfer
+on:
+  push:
+    branches: [ios-reuse-9d61]
+
+permissions:
+  actions: read
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  measure:
+    name: iOS ${{ matrix.arm }} round 0
+    if: github.repository == 'michal-e2e/openclaw-mobile-ci' && github.run_attempt == '1' && github.event.before == '0000000000000000000000000000000000000000'
+    runs-on: xcode-27
+    cache-mode: none
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [produce]
+    env:
+      ARM: ${{ matrix.arm }}
+      ROUND: "0"
+      TARGET_SHA: "72a7ecfa2ff978c060ee89b6fdfbe2a94ae59a85"
+      OPENCLAW_IOS_APP_BUNDLE_ID: ai.openclawfoundation.app
+      TIMING: .openclaw/tmp/timing/timing/measure.py
+    steps:
+      - name: Check out the pinned OpenClaw harness
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: openclaw/openclaw
+          ref: "72a7ecfa2ff978c060ee89b6fdfbe2a94ae59a85"
+          persist-credentials: false
+      - name: Check out the timing scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: .openclaw/tmp/timing
+          persist-credentials: false
+      - name: Check out stable iOS client
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: openclaw/openclaw
+          ref: refs/tags/v2026.12.17
+          path: .openclaw/tmp/stable-client
+          persist-credentials: false
+      - name: Confirm clean inputs
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$TARGET_SHA"
+          test "$(git -C .openclaw/tmp/timing rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C .openclaw/tmp/stable-client rev-parse HEAD)" = db01929db97d6f868691ec17d4c3dd99125ca9da
+          test "$(git -C .openclaw/tmp/stable-client rev-parse 'v2026.12.17^{commit}')" = db01929db97d6f868691ec17d4c3dd99125ca9da
+          command -v zstd
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "24.24.0"
+          package-manager-cache: false
+      - name: Install the harness dependencies
+        uses: ./.github/actions/setup-node-env
+        with:
+          node-version: "24.24.0"
+          install-bun: "false"
+          cache-mode: "off"
+      - name: Prepare stable client
+        run: |
+          set -euo pipefail
+          cd .openclaw/tmp/stable-client
+          pnpm install --frozen-lockfile
+          if [[ ! -s apps/shared/OpenClawKit/.build/protocol/GatewayModels.swift ]]; then
+            node scripts/prepare-native-protocol.mjs
+          fi
+          test -z "$(git status --porcelain=v1 --untracked-files=all)"
+      - name: Prepare Xcode and native tools
+        run: |
+          set -euo pipefail
+          source scripts/lib/swift-toolchain.sh
+          select_xcode_toolchain
+          tools="$RUNNER_TEMP/ios-tools"
+          ./scripts/install-xcodegen.sh "$tools"
+          ./scripts/install-swift-tools.sh "$tools"
+          echo "$tools" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          channel="$(awk -F '"' '/^channel =/ { print $2; exit }' .openclaw/tmp/stable-client/apps/shared/OpenClawWatchRTC/rust-toolchain.toml)"
+          test -n "$channel"
+          rustup toolchain install "$channel" --profile minimal --component rust-src
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: Check versions and start product timer
+        run: python3 -B "$TIMING" begin
+
+      - name: Require expected build behavior and verify all products
+        run: python3 -B "$TIMING" prepare
+      - name: Package the verified simulator products
+        run: python3 -B "$TIMING" publish
+      - name: Upload simulator products
+        id: products
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: simulator-products-${{ github.run_id }}
+          path: ${{ runner.temp }}/simulator.tar.zst
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - name: Record artifact id
+        env:
+          UPLOADED_ID: ${{ steps.products.outputs.artifact-id }}
+        run: python3 -B "$TIMING" upload
