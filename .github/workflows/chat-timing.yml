@@ -21,10 +21,10 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-name: Mobile chat setup comparison
+name: Diagnose iOS chat
 on:
   push:
-    branches: [chat-setup-9d61]
+    branches: [ios-chat-diagnosis-9d61]
 
 permissions:
   contents: read
@@ -34,26 +34,19 @@ defaults:
     shell: bash
 
 jobs:
-  android:
-    name: Chat ${{ matrix.platform }} ${{ matrix.profile }} round ${{ matrix.round }}
+  ios:
+    name: iOS diagnosis ${{ matrix.profile }}
     if: github.repository == 'michal-e2e/openclaw-mobile-ci' && github.run_attempt == '1'
-    runs-on: ubuntu-24.04
+    runs-on: xcode-27
     cache-mode: none
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      max-parallel: 2
       matrix:
-        platform: [android]
-        round: [3]
         profile: [standard, optimized]
     steps:
       - name: Check out pinned OpenClaw
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        env:
-          GIT_CONFIG_COUNT: "1"
-          GIT_CONFIG_KEY_0: http.version
-          GIT_CONFIG_VALUE_0: HTTP/1.1
         with:
           repository: openclaw/openclaw
           ref: 2841e8daa05a68e979c083018f90c51a0369a734
@@ -74,7 +67,8 @@ jobs:
           test ! -e test/mobile-gateway
           cp -R .openclaw/tmp/timing/chat test/mobile-gateway
           shasum -a 256 test/mobile-gateway/*
-          echo "Image $ImageOS $ImageVersion"
+          echo "Image ${ImageOS:-unknown} ${ImageVersion:-unknown}"
+          sysctl -n hw.ncpu hw.memsize
           df -h .
 
       - name: Install OpenClaw dependencies
@@ -83,19 +77,9 @@ jobs:
           install-bun: "false"
           cache-mode: "off"
 
-      - name: Set up Android
-        if: matrix.platform == 'android'
-        id: android-toolchain
-        uses: ./.github/actions/setup-android-toolchain
-        with:
-          cache-mode: "off"
-          install-screenshot-emulators: "true"
-
       - name: Build the debug app and local Gateway
         env:
-          PLATFORM: ${{ matrix.platform }}
           PROFILE: ${{ matrix.profile }}
-          GRADLE_JDK: ${{ steps.android-toolchain.outputs.gradle-java-home }}
         run: |
           set -euo pipefail
           if [[ "$PROFILE" == standard ]]; then
@@ -111,29 +95,22 @@ jobs:
             gateway=$!
             trap 'wait' EXIT
           fi
-          if [[ "$PLATFORM" == android ]]; then
-            JAVA_HOME="$GRADLE_JDK" node --import ./scripts/tsx.mjs scripts/run-android-gradle.mts --proof \
-              :app:assemblePlayDebug --no-daemon --max-workers=2
-          else
-            export OPENCLAW_IOS_APP_BUNDLE_ID=ai.openclawfoundation.app
-            source scripts/lib/swift-toolchain.sh
-            select_xcode_toolchain
-            tools="$RUNNER_TEMP/mobile-tools/bin"
-            ./scripts/install-xcodegen.sh "$tools"
-            ./scripts/install-swift-tools.sh "$tools"
-            export PATH="$tools:$HOME/.cargo/bin:$PATH"
-            channel="$(awk -F '"' '/^channel =/ { print $2; exit }' apps/shared/OpenClawWatchRTC/rust-toolchain.toml)"
-            test -n "$channel"
-            rustup toolchain install "$channel" --profile minimal --component rust-src
-            pnpm ios:gen
-          fi
+          export OPENCLAW_IOS_APP_BUNDLE_ID=ai.openclawfoundation.app
+          source scripts/lib/swift-toolchain.sh
+          select_xcode_toolchain
+          tools="$RUNNER_TEMP/mobile-tools/bin"
+          ./scripts/install-xcodegen.sh "$tools"
+          ./scripts/install-swift-tools.sh "$tools"
+          export PATH="$tools:$HOME/.cargo/bin:$PATH"
+          channel="$(awk -F '"' '/^channel =/ { print $2; exit }' apps/shared/OpenClawWatchRTC/rust-toolchain.toml)"
+          test -n "$channel"
+          rustup toolchain install "$channel" --profile minimal --component rust-src
+          pnpm ios:gen
           if [[ "$PROFILE" == optimized ]]; then wait "$gateway"; fi
-          if [[ "$PLATFORM" == ios ]]; then
-            xcodebuild -project apps/ios/OpenClaw.xcodeproj -scheme OpenClaw -configuration Debug \
-              -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/mobile-build" \
-              ARCHS="$(uname -m)" COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=YES \
-              CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual PROVISIONING_PROFILE= PROVISIONING_PROFILE_SPECIFIER= build
-          fi
+          xcodebuild -project apps/ios/OpenClaw.xcodeproj -scheme OpenClaw -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/mobile-build" \
+            ARCHS="$(uname -m)" COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual PROVISIONING_PROFILE= PROVISIONING_PROFILE_SPECIFIER= build
 
       - name: Verify the same protocol, packages and driver
         run: |
@@ -159,53 +136,12 @@ jobs:
 
       - name: Pair with the Gateway and resume chat after restart
         timeout-minutes: 20
-        env:
-          PLATFORM: ${{ matrix.platform }}
         run: |
           set -euo pipefail
           umask 077
-          if [[ "$PLATFORM" == ios ]]; then
-            app="$RUNNER_TEMP/mobile-build/Build/Products/Debug-iphonesimulator/OpenClaw.app"
-            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")" = ai.openclawfoundation.app.debug
-            device="$(xcrun simctl create MobileGateway com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro)"
-            trap 'xcrun simctl delete "$device"' EXIT
-            xcrun simctl bootstatus "$device" -b
-          else
-            apks=("$GITHUB_WORKSPACE"/apps/android/app/build/outputs/apk/play/debug/*.apk)
-            test "${#apks[@]}" -eq 1
-            app="${apks[0]}"
-            test -f "$app"
-            device=emulator-5580
-            avdmanager create avd --name mobile-gateway --device pixel_6 \
-              --package 'system-images;android-36;google_apis;x86_64' <<<no
-            emulator -avd mobile-gateway -port "${device#emulator-}" -no-window -no-audio \
-              -no-boot-anim -no-snapshot -gpu swiftshader -cores 2 -memory 2048 -qemu -append \
-              vmw_vsock_virtio_transport_common.virtio_transport_max_vsock_pkt_buf_size=16384 \
-              >"$RUNNER_TEMP/emulator.log" 2>&1 &
-            pid=$!
-            stop_emulator() {
-              if kill -0 "$pid" 2>/dev/null; then
-                kill "$pid"
-                timeout 60 tail --pid="$pid" -f /dev/null || exit 1
-              fi
-            }
-            trap stop_emulator EXIT
-            phone=(adb -s "$device")
-            deadline=$((SECONDS + 300))
-            until timeout 10 "${phone[@]}" wait-for-device &&
-              timeout 10 "${phone[@]}" shell getprop sys.boot_completed | tr -d '\r' | grep -Fxq 1; do
-              if ! kill -0 "$pid" || (( SECONDS >= deadline )); then
-                echo "::error::Android emulator exited or did not boot within five minutes"
-                exit 1
-              fi
-              sleep 1
-            done
-            "${phone[@]}" emu avd name | tr -d '\r' | grep -Fx mobile-gateway
-          fi
-          private_log="$RUNNER_TEMP/chat.log"
-          if ! node --import ./scripts/tsx.mjs test/mobile-gateway/run.mjs "$PLATFORM" "$device" "$app" >"$private_log" 2>&1; then
-            echo "::error::The chat test failed. Only error codes and source locations follow."
-            grep -Eo '(gateway[.]e2e[.]mts|run[.]mjs):[0-9]+|ASSERTION_FAILED|ENGINE_FAILURE|[[:upper:]_]+_TIMEOUT|ERR_[[:upper:]_]+|CONFIG_ERROR|LOCATOR_NOT_FOUND' "$private_log" | sort -u || :
-            exit 1
-          fi
-          grep -Fx 'Verified all three chat requests in order, each exactly once.' "$private_log"
+          app="$RUNNER_TEMP/mobile-build/Build/Products/Debug-iphonesimulator/OpenClaw.app"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")" = ai.openclawfoundation.app.debug
+          device="$(xcrun simctl create MobileGateway com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro)"
+          trap 'xcrun simctl delete "$device"' EXIT
+          xcrun simctl bootstatus "$device" -b
+          python3 -B .openclaw/tmp/timing/scripts/observe.py "$device" "$app"
