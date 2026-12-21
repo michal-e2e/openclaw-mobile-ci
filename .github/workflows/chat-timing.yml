@@ -34,16 +34,16 @@ defaults:
     shell: bash
 
 jobs:
-  gateway-1:
+  gateway-2:
     name: Gateway round ${{ matrix.round }}
-    if: github.repository == 'michal-e2e/openclaw-mobile-ci' && github.run_attempt == '1' && github.event.before == 'cc0d3c43876f73bea751d28c1a19093e51d01bab'
+    if: github.repository == 'michal-e2e/openclaw-mobile-ci' && github.run_attempt == '1' && github.event.before == 'a33667e0ddc3f056d135c7a1bea934fa2c34654c'
     runs-on: ubuntu-24.04
     cache-mode: none
     timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
-        round: [1]
+        round: [2]
     steps: &gateway_steps
       - name: Check out pinned OpenClaw
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -88,9 +88,9 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  ios-1:
+  ios-2:
     name: iOS ${{ matrix.profile }} round ${{ matrix.round }}
-    if: github.repository == 'michal-e2e/openclaw-mobile-ci' && github.run_attempt == '1' && github.event.before == 'cc0d3c43876f73bea751d28c1a19093e51d01bab'
+    if: github.repository == 'michal-e2e/openclaw-mobile-ci' && github.run_attempt == '1' && github.event.before == 'a33667e0ddc3f056d135c7a1bea934fa2c34654c'
     permissions:
       contents: read
       actions: read
@@ -100,7 +100,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        round: [1]
+        round: [2]
         profile: [standard, split]
     steps: &ios_steps
       - name: Reserve CPU for the simulator on this disposable Mac
@@ -161,7 +161,6 @@ jobs:
           tools="$RUNNER_TEMP/mobile-tools/bin"
           ./scripts/install-xcodegen.sh "$tools"
           ./scripts/install-swift-tools.sh "$tools"
-          ./scripts/install-simslim.sh "$tools"
           export PATH="$tools:$HOME/.cargo/bin:$PATH"
           channel="$(awk -F '"' '/^channel =/ { print $2; exit }' apps/shared/OpenClawWatchRTC/rust-toolchain.toml)"
           test -n "$channel"
@@ -246,46 +245,13 @@ jobs:
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")" = ai.openclawfoundation.app.debug
           device="$(xcrun simctl create MobileGateway com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro)"
           trap 'xcrun simctl delete "$device"' EXIT
-          # The launcher boots this simulator after the Gateway passes its scripted check.
-          export OPENCLAW_CI_SIMSLIM_BINARY="$RUNNER_TEMP/mobile-tools/bin/simslim"
-          test -x "$OPENCLAW_CI_SIMSLIM_BINARY"
-          test "$CI" = true
+          # Load the harness and boot stock iOS before starting either service.
           python3 -B .openclaw/tmp/timing/scripts/observe.py "$device" "$app"
-
-  gateway-2:
-    needs: [gateway-1, ios-1]
-    name: Gateway round ${{ matrix.round }}
-    if: github.repository == 'michal-e2e/openclaw-mobile-ci' && github.run_attempt == '1' && github.event.before == 'cc0d3c43876f73bea751d28c1a19093e51d01bab'
-    runs-on: ubuntu-24.04
-    cache-mode: none
-    timeout-minutes: 35
-    strategy:
-      fail-fast: false
-      matrix:
-        round: [2]
-    steps: *gateway_steps
-
-  ios-2:
-    needs: [gateway-1, ios-1]
-    name: iOS ${{ matrix.profile }} round ${{ matrix.round }}
-    if: github.repository == 'michal-e2e/openclaw-mobile-ci' && github.run_attempt == '1' && github.event.before == 'cc0d3c43876f73bea751d28c1a19093e51d01bab'
-    permissions:
-      contents: read
-      actions: read
-    runs-on: xcode-27
-    cache-mode: none
-    timeout-minutes: 65
-    strategy:
-      fail-fast: false
-      matrix:
-        round: [2]
-        profile: [standard, split]
-    steps: *ios_steps
 
   gateway-3:
     needs: [gateway-2, ios-2]
     name: Gateway round ${{ matrix.round }}
-    if: github.repository == 'michal-e2e/openclaw-mobile-ci' && github.run_attempt == '1' && github.event.before == 'cc0d3c43876f73bea751d28c1a19093e51d01bab'
+    if: github.repository == 'michal-e2e/openclaw-mobile-ci' && github.run_attempt == '1' && github.event.before == 'a33667e0ddc3f056d135c7a1bea934fa2c34654c'
     runs-on: ubuntu-24.04
     cache-mode: none
     timeout-minutes: 35
@@ -298,7 +264,7 @@ jobs:
   ios-3:
     needs: [gateway-2, ios-2]
     name: iOS ${{ matrix.profile }} round ${{ matrix.round }}
-    if: github.repository == 'michal-e2e/openclaw-mobile-ci' && github.run_attempt == '1' && github.event.before == 'cc0d3c43876f73bea751d28c1a19093e51d01bab'
+    if: github.repository == 'michal-e2e/openclaw-mobile-ci' && github.run_attempt == '1' && github.event.before == 'a33667e0ddc3f056d135c7a1bea934fa2c34654c'
     permissions:
       contents: read
       actions: read

@@ -38,6 +38,8 @@ PHASES = ("queue", "preflight", "provider", "tool_execution", "post_turn", "gate
 LABELS = {"phase-" + phase for phase in PHASES} | set(GATEWAY.values()) | set(UI.values()) | set(CODES) | {
     "first-not-observed", "first-once", "first-repeated", "request-log-unreadable",
     "request-order-mismatch", "preflight-only", "through-first", "through-second", "through-follow-up",
+    "gateway-no-exit", "gateway-exited", "gateway-killed", "gateway-no-child",
+    "provider-no-exit", "provider-exited", "provider-no-child",
     "ci-boot", "ci-booted", "wait-ok", "wait-pending", "wait-timeout", "wait-error", "wait-other", "setup-over-128",
     "setup-within-128", "driver-pass", "driver-fail", "no-report", "has-report",
     "timeout-text", "length-text", "device-text", "test-return", "provider-reached", "no-request-observed",
@@ -57,6 +59,16 @@ def instrument(name, raw):
 const eventFile = process.env.OC_CI_EVENTS;
 const mark = (stage) => appendFileSync(eventFile, Date.now() + " " + stage + "\n");
 '''
+        probe[73] = """
+mark("ci-boot");
+const startDevice = spawn("/usr/bin/xcrun", ["simctl", "bootstatus", device, "-b"], {
+  signal: abort.signal,
+  stdio: "ignore",
+});
+const [bootExit] = await once(startDevice, "close");
+assert.equal(bootExit, 0);
+mark("ci-booted");
+""" + probe[73]
         probe[151] = 'mark(["ok","timeout","error","pending"].includes(completion.status) ? "wait-" + completion.status : "wait-other");'
         probe[151] += """
 if (completion.status !== "ok") {
@@ -68,16 +80,6 @@ if (completion.status !== "ok") {
   const body = await readFile(log, "utf8").catch(() => "");
   mark(body.includes("OPENCLAW_E2E_PREFLIGHT_" + sequence) ? "provider-reached" : "no-request-observed");
 }"""
-        probe[163] = """
-mark("ci-boot");
-const startDevice = spawn("/bin/bash", ["scripts/ios-simulator-prepare.sh", device], {
-  signal: abort.signal,
-  stdio: "ignore",
-});
-const [bootExit] = await once(startDevice, "close");
-assert.equal(bootExit, 0);
-mark("ci-booted");
-""" + probe[163]
         probe[168] = 'mark(setupCode.length > 128 ? "setup-over-128" : "setup-within-128"); ' + probe[168]
         probe[193] = "OC_CI_EVENTS: eventFile,"
         probe[199] = '''mark(exit === 0 ? "driver-pass" : "driver-fail");
@@ -106,6 +108,13 @@ if (exit !== 0) {
   if (/128 (?:character|char)|text too long/i.test(report)) mark("length-text");
   if (/device unavailable|failed to (?:launch|boot)|device disconnected/i.test(report)) mark("device-text");
 }'''
+        probe[207] = """
+const gw = gateway?.child;
+mark(!gw ? "gateway-no-child" : gw.signalCode === "SIGKILL" ? "gateway-killed"
+  : gw.exitCode !== null || gw.signalCode !== null ? "gateway-exited" : "gateway-no-exit");
+mark(!provider ? "provider-no-child" : provider.exitCode !== null || provider.signalCode !== null
+  ? "provider-exited" : "provider-no-exit");
+""" + probe[207]
     else:
         header = r'''import { appendFileSync } from "node:fs";
 const mark = (stage: string) => appendFileSync(process.env.OC_CI_EVENTS!, Date.now() + " " + stage + "\n");
