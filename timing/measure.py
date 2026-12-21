@@ -97,6 +97,34 @@ def authorize(stats, expected):
     stats.update(producer=run["id"], artifact=artifact["id"], verified=millis())
 
 
+def download(stats, expected, temp):
+    """Time the GitHub artifact response separately from ZIP extraction."""
+    import shutil
+    import zipfile
+    destination = temp / "incoming"
+    destination.mkdir(mode=0o700)
+    outer = destination / "products.zip"
+    endpoint = "repos/" + REPO + "/actions/artifacts/" + str(expected["id"]) + "/zip"
+    args = ["gh", "api", endpoint]
+    if "--allow-escape-sequences" in command("gh", "api", "--help"):
+        args.append("--allow-escape-sequences")
+    with outer.open("xb") as stream:
+        stats["downloadStart"] = millis()
+        subprocess.run(args, stdout=stream, stderr=subprocess.PIPE,
+                       check=True, timeout=180)
+    stats["downloadEnd"] = millis()
+    stats["downloadBytes"] = outer.stat().st_size
+    require(outer.stat().st_size == expected["size"], "download-size")
+    require("sha256:" + digest(outer) == expected["zip"], "download-digest")
+    with zipfile.ZipFile(outer) as z:
+        item, = z.infolist()
+        require(item.filename == "simulator.tar.zst" and item.file_size == expected["packedBytes"],
+                "unexpected-archive")
+        with z.open(item) as src, (destination / "simulator.tar.zst").open("xb") as out:
+            shutil.copyfileobj(src, out, 1024 * 1024)
+    stats["extracted"] = millis()
+
+
 def safe_phases(proof):
     """No user text, paths, setup codes, system logs or diagnostic context."""
     rows = []
@@ -185,6 +213,9 @@ def prepare(stats, client, build, temp, expected):
     stats["products"] = inventory(build)
     if reuse:
         require(stats["products"] == expected["products"], "restored-products-differ")
+    if stats["arm"] != "produce":
+        require(stats["products"]["signature"] == expected["products"]["signature"], "signature-drift")
+        require(stats["runtime"] == expected["runtime"], "runtime-drift")
     stats["usable"] = millis()
     stats["prepare"]["ok"] = True
 
@@ -193,6 +224,10 @@ def process(stage, stats, client, build, temp):
     expected = json.loads(Path(__file__).with_name("source.json").read_bytes())
     if stage == "origin":
         authorize(stats, expected)
+        download(stats, expected, temp)
+        identity_fields = ("xcode", "sdk", "arch", "node", "pnpm", "protocol", "paths")
+        require(all(stats["machine"][k] == expected["machine"][k] for k in identity_fields),
+                "producer-toolchain")
         return
     if stage == "prepare":
         prepare(stats, client, build, temp, expected)

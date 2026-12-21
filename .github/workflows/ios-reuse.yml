@@ -13,19 +13,19 @@ defaults:
 
 jobs:
   measure:
-    name: iOS ${{ matrix.arm }} round 0
-    if: github.repository == 'michal-e2e/openclaw-mobile-ci' && github.run_attempt == '1' && github.event.before == '0000000000000000000000000000000000000000'
+    name: iOS ${{ matrix.arm }} round 1
+    if: github.repository == 'michal-e2e/openclaw-mobile-ci' && github.run_attempt == '1' && github.event.before == 'ee26d07b27c98915d4b9822517e92616f1555109'
     runs-on: xcode-27
     cache-mode: none
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        arm: [produce]
+        arm: [fresh, reuse]
     env:
       ARM: ${{ matrix.arm }}
-      ROUND: "0"
-      TARGET_SHA: "72a7ecfa2ff978c060ee89b6fdfbe2a94ae59a85"
+      ROUND: "1"
+      TARGET_SHA: "0be8f44883f411dc076abaebf1c9677dd462cb88"
       OPENCLAW_IOS_APP_BUNDLE_ID: ai.openclawfoundation.app
       TIMING: .openclaw/tmp/timing/timing/measure.py
     steps:
@@ -33,7 +33,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: openclaw/openclaw
-          ref: "72a7ecfa2ff978c060ee89b6fdfbe2a94ae59a85"
+          ref: "0be8f44883f411dc076abaebf1c9677dd462cb88"
           persist-credentials: false
       - name: Check out the timing scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -56,6 +56,7 @@ jobs:
           test "$(git -C .openclaw/tmp/stable-client rev-parse HEAD)" = db01929db97d6f868691ec17d4c3dd99125ca9da
           test "$(git -C .openclaw/tmp/stable-client rev-parse 'v2026.12.17^{commit}')" = db01929db97d6f868691ec17d4c3dd99125ca9da
           command -v zstd
+          command -v gh
       - name: Set up Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
@@ -92,21 +93,17 @@ jobs:
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - name: Check versions and start product timer
         run: python3 -B "$TIMING" begin
-
+      - name: Verify producer and download artifact
+        if: matrix.arm == 'reuse'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B "$TIMING" origin
       - name: Require expected build behavior and verify all products
         run: python3 -B "$TIMING" prepare
-      - name: Package the verified simulator products
-        run: python3 -B "$TIMING" publish
-      - name: Upload simulator products
-        id: products
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: simulator-products-${{ github.run_id }}
-          path: ${{ runner.temp }}/simulator.tar.zst
-          retention-days: 1
-          compression-level: 0
-          if-no-files-found: error
-      - name: Record artifact id
-        env:
-          UPLOADED_ID: ${{ steps.products.outputs.artifact-id }}
-        run: python3 -B "$TIMING" upload
+      - name: Run the same chat toolbar XCTest without building
+        run: |
+          set -euo pipefail
+          source scripts/lib/swift-toolchain.sh
+          export TEST_DEVICE
+          TEST_DEVICE="$(select_ios_test_simulator)"
+          python3 -B .openclaw/tmp/timing/timing/test.py

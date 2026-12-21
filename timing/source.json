@@ -1,1 +1,31 @@
-{}
+{
+  "head": "ee26d07b27c98915d4b9822517e92616f1555109",
+  "run": 50876096966,
+  "archive": "d67f53de8d0d4169ac802b31fd7f598c75470492d4a07f457815fd107bd07eab",
+  "products": {
+    "bytes": 840843363,
+    "files": 992,
+    "modes": "29ff0fe0969b1263ff39d50db35a333c5212ea36a59e82fd5e3c468e8ffe2263",
+    "receipt": "44f447288c81b93355953242dcd99227235504b31054329b6ca012f0e7e14279",
+    "signature": "4f08df4fd0a17007283c517dbcaa12f62ae847536e4fc5938818b543b413f10d"
+  },
+  "packedBytes": 201724422,
+  "machine": {
+    "arch": "arm64",
+    "cpu": 3,
+    "image": "20261216.0451.1",
+    "memory": 7516192768,
+    "node": "v24.24.0",
+    "os": "26A434",
+    "paths": "8b835e41717eba71e403f38154ace595f9cb73e906bac3c9d0f28a742f8dd089",
+    "pnpm": "12.15.0",
+    "protocol": "f8914490de86021a38e9eea3c56e0587820888f143ddd12aab80d50873e914fb",
+    "sdk": "24A94232",
+    "xcode": "27A9275"
+  },
+  "runtime": "com.apple.CoreSimulator.SimRuntime.iOS-27-2",
+  "id": 17470598492,
+  "zip": "sha256:1a1f7e7f22a817a64672726f70e4056e4fa2009a655c8cad7a484c14084779be",
+  "size": 201724570,
+  "receipt": "44f447288c81b93355953242dcd99227235504b31054329b6ca012f0e7e14279"
+}
