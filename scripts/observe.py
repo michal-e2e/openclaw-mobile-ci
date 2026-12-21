@@ -36,7 +36,9 @@ CODES = (
 )
 PHASES = ("queue", "preflight", "provider", "tool_execution", "post_turn", "gateway_draining")
 LABELS = {"phase-" + phase for phase in PHASES} | set(GATEWAY.values()) | set(UI.values()) | set(CODES) | {
-    "wait-ok", "wait-pending", "wait-timeout", "wait-error", "wait-other", "setup-over-128",
+    "first-not-observed", "first-once", "first-repeated", "request-log-unreadable",
+    "request-order-mismatch", "preflight-only", "through-first", "through-second", "through-follow-up",
+    "ci-boot", "ci-booted", "wait-ok", "wait-pending", "wait-timeout", "wait-error", "wait-other", "setup-over-128",
     "setup-within-128", "driver-pass", "driver-fail", "no-report", "has-report",
     "timeout-text", "length-text", "device-text", "test-return", "provider-reached", "no-request-observed",
     "provider-started", "provider-not-started", "reply-snapshot", "transport-error", "missing-scope",
@@ -66,10 +68,37 @@ if (completion.status !== "ok") {
   const body = await readFile(log, "utf8").catch(() => "");
   mark(body.includes("OPENCLAW_E2E_PREFLIGHT_" + sequence) ? "provider-reached" : "no-request-observed");
 }"""
+        probe[163] = """
+mark("ci-boot");
+const startDevice = spawn("/bin/bash", ["scripts/ios-simulator-prepare.sh", device], {
+  signal: abort.signal,
+  stdio: "ignore",
+});
+const [bootExit] = await once(startDevice, "close");
+assert.equal(bootExit, 0);
+mark("ci-booted");
+""" + probe[163]
         probe[168] = 'mark(setupCode.length > 128 ? "setup-over-128" : "setup-within-128"); ' + probe[168]
         probe[193] = "OC_CI_EVENTS: eventFile,"
         probe[199] = '''mark(exit === 0 ? "driver-pass" : "driver-fail");
 if (exit !== 0) {
+  try {
+    const inputs = (await readFile(log, "utf8")).trim().split("\\n")
+      .map(line => JSON.parse(line))
+      .filter(entry => entry.path === "/v1/responses")
+      .map(entry => JSON.parse(entry.body))
+      .filter(body => body.model === "mobile-e2e")
+      .map(body => body.input.map(readMockUserText).findLast(item => item !== undefined))
+      .map(text => text && stripInboundMetadata(text).trim());
+    const first = inputs.filter(input => input === prompt("ONE")).length;
+    mark(first === 1 ? "first-once" : first === 0 ? "first-not-observed" : "first-repeated");
+    const expected = ["PREFLIGHT", "ONE", "TWO", "BACK"].map(prompt);
+    const last = ["preflight-only", "through-first", "through-second", "through-follow-up"];
+    mark(inputs.length && inputs.every((text, i) => i < expected.length && text === expected[i])
+      ? last[inputs.length - 1] : "request-order-mismatch");
+  } catch {
+    mark("request-log-unreadable");
+  }
   const report = await readFile(path.join(output, "report.json"), "utf8").catch(() => "");
   mark(report ? "has-report" : "no-report");
   for (const code of ''' + str(list(CODES)) + ''') if (report.includes(code)) mark(code);
