@@ -1,0 +1,59 @@
+name: Android setup to two clean emulators
+run-name: Android setup | Pair 1
+on:
+  push:
+    branches: [android-setup-9d61]
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    name: Android ${{ matrix.arm }} | pair ${{ matrix.pair }}
+    if: github.repository == 'michal-e2e/openclaw-mobile-ci' && github.run_attempt == '1' && github.event.before == '0000000000000000000000000000000000000000'
+    runs-on: ubuntu-24.04
+    cache-mode: none
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        pair: [1]
+        arm: [fresh, preinstalled]
+    env:
+      ARM: ${{ matrix.arm }}
+      PAIR: ${{ matrix.pair }}
+    steps:
+      - name: Check out the measurement script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: benchmark
+      - name: Check out the pinned OpenClaw action
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: openclaw/openclaw
+          ref: 03f9b2c7129259b2a2c2312241ed2e7b2f778dde
+          path: upstream
+          persist-credentials: false
+          sparse-checkout: .github/actions/setup-android-toolchain
+      - name: Verify the pinned source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C upstream rev-parse HEAD)" = 03f9b2c7129259b2a2c2312241ed2e7b2f778dde
+          cd upstream/.github/actions/setup-android-toolchain
+          test "$(git hash-object action.yml)" = 75681ba0b91f6c1737bd6450c6aecacb3e88ce22
+          test "$(git hash-object install-packages.sh)" = fa92991f7e76074f3dd87a142509378b8891d4b4
+      - name: Prepare the SDK if requested and start the timer
+        run: python3 -B benchmark/android.py start
+      - name: Run OpenClaw Android setup
+        uses: ./upstream/.github/actions/setup-android-toolchain
+        id: toolchain
+        with:
+          cache-mode: "off"
+          install-screenshot-emulators: "true"
+      - name: Boot and verify clean phone and Wear devices
+        env:
+          GRADLE_JAVA_HOME: ${{ steps.toolchain.outputs.gradle-java-home }}
+        run: python3 -B benchmark/android.py finish
