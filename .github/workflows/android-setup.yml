@@ -1,5 +1,5 @@
 name: Android setup to two clean emulators
-run-name: Android setup | Pair 1
+run-name: Android setup | Pairs 2 and 3
 on:
   push:
     branches: [android-setup-9d61]
@@ -10,15 +10,15 @@ permissions:
 jobs:
   measure:
     name: Android ${{ matrix.arm }} | pair ${{ matrix.pair }}
-    if: github.repository == 'michal-e2e/openclaw-mobile-ci' && github.run_attempt == '1' && github.event.before == '0000000000000000000000000000000000000000'
+    if: github.repository == 'michal-e2e/openclaw-mobile-ci' && github.run_attempt == '1' && github.event.before == '8b4774a33ee191d29e9860581231447309e3a6c1'
     runs-on: ubuntu-24.04
     cache-mode: none
     timeout-minutes: 18
     strategy:
       fail-fast: false
       matrix:
-        pair: [1]
-        arm: [fresh, preinstalled]
+        pair: [2, 3]
+        arm: [preinstalled, fresh]
     env:
       ARM: ${{ matrix.arm }}
       PAIR: ${{ matrix.pair }}
