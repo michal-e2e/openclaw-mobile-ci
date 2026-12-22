@@ -1,0 +1,153 @@
+name: Android setup during the build step
+run-name: Android setup overlap | Pair 1
+on:
+  push:
+    branches: [android-overlap-9d61]
+
+permissions:
+  contents: read
+
+jobs:
+  sequential:
+    name: Android setup sequential | pair ${{ matrix.pair }}
+    if: github.repository == 'michal-e2e/openclaw-mobile-ci' && github.run_attempt == '1' && github.event.before == '0000000000000000000000000000000000000000'
+    runs-on: ubuntu-24.04
+    cache-mode: none
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        pair: [1]
+    env:
+      ARM: sequential
+      PAIR: ${{ matrix.pair }}
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+    steps:
+      - name: Check out the OpenClaw source of a passing release check
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: openclaw/openclaw
+          ref: 7258350be60fe68204de630a0746ac79928e0a70
+          persist-credentials: false
+      - name: Check out the measurement script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: .openclaw/tmp/benchmark
+          persist-credentials: false
+          sparse-checkout: benchmark
+      - name: Prepare candidate Gateway toolchain
+        uses: ./.github/actions/setup-node-env
+        with:
+          node-version: "24.24.0"
+          install-bun: "false"
+          cache-mode: "off"
+      - name: Checkout frozen stable client source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: openclaw/openclaw
+          ref: refs/tags/v2026.12.16
+          fetch-tags: false
+          path: .openclaw/tmp/stable-client
+          persist-credentials: false
+      - name: Verify the pinned sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 7258350be60fe68204de630a0746ac79928e0a70
+          test "$(git -C .openclaw/tmp/benchmark rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C .openclaw/tmp/stable-client rev-parse HEAD)" = 012a4574c4f1eb233ebdcdf75fc0b4fcd9786c76
+          test "$(git hash-object .github/actions/setup-android-toolchain/action.yml)" = 75681ba0b91f6c1737bd6450c6aecacb3e88ce22
+          test "$(git hash-object .github/actions/setup-android-toolchain/install-packages.sh)" = fa92991f7e76074f3dd87a142509378b8891d4b4
+      - name: Start the timer
+        run: python3 -B .openclaw/tmp/benchmark/benchmark/overlap.py start
+      - name: Build qualification harness and prepare stable client dependencies
+        run: |
+          pnpm build:runtime
+          pnpm --dir .openclaw/tmp/stable-client install --frozen-lockfile
+      - name: Record the end of the build
+        run: python3 -B .openclaw/tmp/benchmark/benchmark/overlap.py built
+      - name: Setup Android toolchain and standard emulator images
+        id: android-toolchain
+        uses: ./.github/actions/setup-android-toolchain
+        with:
+          cache-mode: "off"
+          install-screenshot-emulators: "true"
+      - name: Record that both are done
+        run: python3 -B .openclaw/tmp/benchmark/benchmark/overlap.py both
+      - name: Check both results and boot clean phone and Wear devices
+        env:
+          GRADLE_JAVA_HOME: ${{ steps.android-toolchain.outputs.gradle-java-home }}
+        run: python3 -B .openclaw/tmp/benchmark/benchmark/overlap.py finish
+  overlap:
+    name: Android setup overlap | pair ${{ matrix.pair }}
+    if: github.repository == 'michal-e2e/openclaw-mobile-ci' && github.run_attempt == '1' && github.event.before == '0000000000000000000000000000000000000000'
+    runs-on: ubuntu-24.04
+    cache-mode: none
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        pair: [1]
+    env:
+      ARM: overlap
+      PAIR: ${{ matrix.pair }}
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+    steps:
+      - name: Check out the OpenClaw source of a passing release check
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: openclaw/openclaw
+          ref: 7258350be60fe68204de630a0746ac79928e0a70
+          persist-credentials: false
+      - name: Check out the measurement script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: .openclaw/tmp/benchmark
+          persist-credentials: false
+          sparse-checkout: benchmark
+      - name: Prepare candidate Gateway toolchain
+        uses: ./.github/actions/setup-node-env
+        with:
+          node-version: "24.24.0"
+          install-bun: "false"
+          cache-mode: "off"
+      - name: Checkout frozen stable client source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: openclaw/openclaw
+          ref: refs/tags/v2026.12.16
+          fetch-tags: false
+          path: .openclaw/tmp/stable-client
+          persist-credentials: false
+      - name: Verify the pinned sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 7258350be60fe68204de630a0746ac79928e0a70
+          test "$(git -C .openclaw/tmp/benchmark rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C .openclaw/tmp/stable-client rev-parse HEAD)" = 012a4574c4f1eb233ebdcdf75fc0b4fcd9786c76
+          test "$(git hash-object .github/actions/setup-android-toolchain/action.yml)" = 75681ba0b91f6c1737bd6450c6aecacb3e88ce22
+          test "$(git hash-object .github/actions/setup-android-toolchain/install-packages.sh)" = fa92991f7e76074f3dd87a142509378b8891d4b4
+      - name: Start the timer
+        run: python3 -B .openclaw/tmp/benchmark/benchmark/overlap.py start
+      - name: Setup Android toolchain and standard emulator images
+        id: android-toolchain
+        background: true
+        uses: ./.github/actions/setup-android-toolchain
+        with:
+          cache-mode: "off"
+          install-screenshot-emulators: "true"
+      - name: Build qualification harness and prepare stable client dependencies
+        run: |
+          pnpm build:runtime
+          pnpm --dir .openclaw/tmp/stable-client install --frozen-lockfile
+      - name: Record the end of the build
+        run: python3 -B .openclaw/tmp/benchmark/benchmark/overlap.py built
+      - name: Wait for the Android setup
+        wait: android-toolchain
+      - name: Record that both are done
+        run: python3 -B .openclaw/tmp/benchmark/benchmark/overlap.py both
+      - name: Check both results and boot clean phone and Wear devices
+        env:
+          GRADLE_JAVA_HOME: ${{ steps.android-toolchain.outputs.gradle-java-home }}
+        run: python3 -B .openclaw/tmp/benchmark/benchmark/overlap.py finish
