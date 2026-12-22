@@ -1,5 +1,5 @@
 name: Android setup during the build step
-run-name: Android setup overlap | Pair 1
+run-name: Android setup overlap | Pairs 2 and 3
 on:
   push:
     branches: [android-overlap-9d61]
@@ -10,14 +10,14 @@ permissions:
 jobs:
   sequential:
     name: Android setup sequential | pair ${{ matrix.pair }}
-    if: github.repository == 'michal-e2e/openclaw-mobile-ci' && github.run_attempt == '1' && github.event.before == '0000000000000000000000000000000000000000'
+    if: github.repository == 'michal-e2e/openclaw-mobile-ci' && github.run_attempt == '1' && github.event.before == '1c37493dd177cfad6575b32391de7705d175094c'
     runs-on: ubuntu-24.04
     cache-mode: none
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        pair: [1]
+        pair: [2, 3]
     env:
       ARM: sequential
       PAIR: ${{ matrix.pair }}
@@ -80,14 +80,14 @@ jobs:
         run: python3 -B .openclaw/tmp/benchmark/benchmark/overlap.py finish
   overlap:
     name: Android setup overlap | pair ${{ matrix.pair }}
-    if: github.repository == 'michal-e2e/openclaw-mobile-ci' && github.run_attempt == '1' && github.event.before == '0000000000000000000000000000000000000000'
+    if: github.repository == 'michal-e2e/openclaw-mobile-ci' && github.run_attempt == '1' && github.event.before == '1c37493dd177cfad6575b32391de7705d175094c'
     runs-on: ubuntu-24.04
     cache-mode: none
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        pair: [1]
+        pair: [2, 3]
     env:
       ARM: overlap
       PAIR: ${{ matrix.pair }}
